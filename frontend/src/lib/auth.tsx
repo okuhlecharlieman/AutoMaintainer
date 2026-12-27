@@ -4,6 +4,28 @@ import { createContext, useContext, useState, useEffect, useCallback, ReactNode 
 
 const TOKEN_KEY = 'automaintainer_token';
 
+async function fetchWithWake(url: string, options: RequestInit, attempts = 8): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const res = await fetch(url, options);
+      if ([502, 503, 504].includes(res.status) && attempt < attempts - 1) {
+        window.dispatchEvent(new CustomEvent('automaintainer-backend-waking'));
+        await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+        continue;
+      }
+      return res;
+    } catch (error) {
+      lastError = error;
+      window.dispatchEvent(new CustomEvent('automaintainer-backend-waking'));
+      if (attempt < attempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Backend is waking up or unreachable');
+}
+
 interface AuthContextType {
   token: string | null;
   isAuthenticated: boolean;
@@ -40,7 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (username: string, password: string) => {
     const apiBase = process.env.NEXT_PUBLIC_API_URL || '/api';
-    const res = await fetch(`${apiBase}/auth/login`, {
+    const res = await fetchWithWake(`${apiBase}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
@@ -63,7 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const demoLogin = useCallback(async () => {
     const apiBase = process.env.NEXT_PUBLIC_API_URL || '/api';
-    const res = await fetch(`${apiBase}/auth/demo`, { method: 'POST' });
+    const res = await fetchWithWake(`${apiBase}/auth/demo`, { method: 'POST' });
     if (!res.ok) {
       const error = await res.json().catch(() => ({ detail: res.statusText }));
       throw new Error(error.detail || `Demo login failed: ${res.status}`);

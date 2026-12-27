@@ -22,7 +22,9 @@ export default function ApprovalGateway({ pipeline, onAction }: Props) {
     setLoading(true);
     try {
       const result = await api.approvePipeline(pipeline.id);
-      if (result.pr_url) {
+      if (pipeline.demo) {
+        toast('Demo complete. Sample draft PR link is shown below. No GitHub write happened.', 'success');
+      } else if (result.pr_url) {
         toast('PR created successfully! Opening...', 'success');
         window.open(result.pr_url, '_blank');
       } else {

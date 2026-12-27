@@ -129,6 +129,7 @@ class ReviewScore(BaseModel):
 class PipelineRun(BaseModel):
     owner: Optional[str] = None
     demo: bool = False
+    draft_pr: bool = False
     base_branch: Optional[str] = None
     base_sha: Optional[str] = None
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))

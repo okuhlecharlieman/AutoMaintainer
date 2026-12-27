@@ -16,6 +16,37 @@ function authHeaders(): Record<string, string> {
   return {};
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithColdStart(url: string, options: RequestInit, attempts = 8): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(url, { ...options, signal: controller.signal });
+      clearTimeout(timer);
+      if ([502, 503, 504].includes(res.status) && attempt < attempts - 1) {
+        window.dispatchEvent(new CustomEvent('automaintainer-backend-waking'));
+        await sleep(1500 * (attempt + 1));
+        continue;
+      }
+      return res;
+    } catch (error) {
+      clearTimeout(timer);
+      lastError = error;
+      window.dispatchEvent(new CustomEvent('automaintainer-backend-waking'));
+      if (attempt < attempts - 1) {
+        await sleep(1500 * (attempt + 1));
+        continue;
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Backend is unreachable');
+}
+
 async function fetchAPI<T>(path: string, options?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -23,7 +54,7 @@ async function fetchAPI<T>(path: string, options?: RequestInit): Promise<T> {
     ...(options?.headers as Record<string, string> || {}),
   };
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetchWithColdStart(`${API_BASE}${path}`, {
     ...options,
     headers,
   });
@@ -38,6 +69,18 @@ async function fetchAPI<T>(path: string, options?: RequestInit): Promise<T> {
     throw new Error(error.detail || `API error: ${res.status}`);
   }
   return res.json();
+}
+
+export interface HealthStatus {
+  status: string;
+  service: string;
+  config: {
+    llm: 'present' | 'missing';
+    github_oauth: 'present' | 'missing';
+    jwt_secret: 'present' | 'missing';
+    cors: 'present' | 'missing';
+  };
+  missing: string[];
 }
 
 export interface LLMModelInfo {
@@ -179,6 +222,15 @@ export const api = {
 
   async healthCheck(): Promise<{ status: string }> {
     return fetchAPI('/health');
+  },
+
+  async getHealth(): Promise<HealthStatus> {
+    const base = API_BASE.replace(/\/api$/, '');
+    const res = await fetchWithColdStart(`${base}/api/health`, { method: 'GET' });
+    if (!res.ok) {
+      throw new Error(`Health check failed: ${res.status}`);
+    }
+    return res.json();
   },
 
   async listUserRepos(): Promise<{ repos: { name: string; full_name: string; url: string; description: string; private: boolean }[] }> {

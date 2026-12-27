@@ -12,20 +12,20 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     // Skip guard on public pages
-    if (pathname === '/login' || pathname === '/auth/callback') {
+    if (pathname === '/login' || pathname === '/welcome' || pathname === '/auth/callback') {
       setReady(true);
       return;
     }
 
     if (!isAuthenticated) {
-      router.replace('/login');
+      router.replace('/welcome');
     } else {
       setReady(true);
     }
   }, [isAuthenticated, pathname, router]);
 
   // On public pages, always render
-  if (pathname === '/login' || pathname === '/auth/callback') {
+  if (pathname === '/login' || pathname === '/welcome' || pathname === '/auth/callback') {
     return <>{children}</>;
   }
 

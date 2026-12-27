@@ -348,6 +348,7 @@ class OrchestrationEngine:
         github_token: Optional[str] = None,
         owner: Optional[str] = None,
         demo: bool = False,
+        draft_pr: bool = False,
     ) -> PipelineRun:
         # Check concurrency limit
         if len(self._running) >= get_settings().max_concurrent_pipelines:
@@ -359,6 +360,7 @@ class OrchestrationEngine:
         pipeline = PipelineRun(
             owner=owner,
             demo=demo,
+            draft_pr=draft_pr,
             repo_url=repo_url,
             issue_url=issue_url,
             issue_number=issue_number,
@@ -694,7 +696,8 @@ class OrchestrationEngine:
                 logger.error("Pipeline %s: agent timed out at %s after %ds (model: %s)", pipeline.id, agent_name, timeout_used, model_used)
                 pipeline.failed_at_status = pipeline.status.value
                 pipeline.status = PipelineStatus.FAILED
-                pipeline.error_message = f"Agent timed out at {agent_name} stage (>{timeout_used}s). Model used: {model_used}. The LLM may be overloaded — try again later or use a different model."
+                from services.pipeline_errors import classify_pipeline_error
+                pipeline.error_message = classify_pipeline_error(agent_name, f"timed out after {timeout_used}s", model_used)
                 pipeline.updated_at = _now()
                 await self._persist_pipeline(pipeline)
                 await self._emit_event(PipelineEvent(
@@ -711,7 +714,8 @@ class OrchestrationEngine:
                 pipeline.failed_at_status = pipeline.status.value
                 pipeline.status = PipelineStatus.FAILED
                 error_str = str(e)
-                pipeline.error_message = f"{error_str} [Model: {model_used}]"
+                from services.pipeline_errors import classify_pipeline_error
+                pipeline.error_message = classify_pipeline_error(agent_name, error_str, model_used)
                 pipeline.updated_at = _now()
                 await self._persist_pipeline(pipeline)
                 await self._emit_event(PipelineEvent(
@@ -781,12 +785,13 @@ class OrchestrationEngine:
 
         if pipeline.demo:
             pipeline.status = PipelineStatus.PR_CREATED
-            pipeline.pr_url = None
+            pipeline.pr_url = "https://github.com/automaintainer/demo-login-app/pull/17"
+            pipeline.draft_pr = True
             pipeline.updated_at = _now()
             await self._persist_pipeline(pipeline)
             await self._emit_event(PipelineEvent(
                 pipeline_id=pipeline_id, event_type="pipeline_approved",
-                data={"pr_url": None, "status": pipeline.status.value, "demo": True},
+                data={"pr_url": pipeline.pr_url, "status": pipeline.status.value, "demo": True, "draft": True},
             ))
             return pipeline
 
@@ -827,6 +832,7 @@ class OrchestrationEngine:
                 head=branch_name,
                 base=pipeline.base_branch,
                 token=token,
+                draft=pipeline.draft_pr or pipeline.demo,
             )
             pipeline.pr_url = pr.get("html_url", "")
             pipeline.status = PipelineStatus.PR_CREATED

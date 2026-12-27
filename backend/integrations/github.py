@@ -89,6 +89,7 @@ class GitHubClient:
         head: str,
         base: str = "main",
         token: Optional[str] = None,
+        draft: bool = False,
     ) -> Dict[str, Any]:
         async with httpx.AsyncClient(timeout=self.DEFAULT_TIMEOUT) as client:
             response = await client.post(
@@ -99,6 +100,7 @@ class GitHubClient:
                     "body": body,
                     "head": head,
                     "base": base,
+                    "draft": draft,
                 },
             )
             response.raise_for_status()

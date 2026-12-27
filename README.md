@@ -120,7 +120,7 @@ If a configured model returns 404/5xx or times out, the backend tries the other 
 - Render's free web service does not include Docker, so repository checks are reported as **Not run** unless a separate worker image is configured. Failed executed checks still block approval.
 - GitHub OAuth tokens are stored in the backend database. Pipeline rows no longer keep a copy of those tokens.
 - The app opens pull requests; it does not merge them.
-- Free-tier model providers can rate-limit or retire model IDs. Keep at least two working models in `LLM_MODELS`.
+- Free-tier model providers can rate-limit or retire model IDs. The backend caches the live OpenRouter catalog and falls back to currently listed `:free` models when a configured ID disappears.
 - This repository's current Vercel project is `automaintainer-frontend`. After merge, confirm that project is the one recruiters open.
 
 ## License

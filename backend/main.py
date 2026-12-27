@@ -36,6 +36,12 @@ async def lifespan(app: FastAPI):
     await memory_service.initialize()
     logger.info("Loaded persisted memories")
 
+    try:
+        llm_registry.refresh_live_models()
+        logger.info("Refreshed live OpenRouter model catalog")
+    except Exception as e:
+        logger.warning("Failed to refresh live OpenRouter models: %s", e)
+
     # Load runtime agent-model overrides from database
     try:
         async with async_session() as session:

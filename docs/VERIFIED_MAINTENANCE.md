@@ -4,8 +4,10 @@
 
 - QA model output is a set of test suggestions, never evidence of execution.
   Only the configured repository command can record an executed pass.
-- Failed or unexecuted checks, unsafe security reviews, and rejected/ambiguous
-  code reviews prevent approval and PR publication.
+- Failed executed checks, unsafe security reviews, and rejected/ambiguous
+  code reviews prevent approval and PR publication. Unexecuted checks are
+  reported as **Not run** and do not by themselves block a human approval,
+  because the default Render host has no Docker worker.
 - The repository's default branch and exact source commit are pinned before
   analysis. If the branch moves before publication, rerun the pipeline.
 - Complete affected files are provided to the developer. Missing or excessive
@@ -66,7 +68,8 @@ Security analysis remains an AI review, not a comprehensive vulnerability scan.
 ## Deployment limitations
 
 Docker is not available in every hosting environment. If unavailable, the UI
-shows **Not run**, and approval remains blocked until a worker is configured.
+shows **Not run**. A human can still approve and open a PR after reviewing the
+diff. Failed executed checks continue to block approval.
 Existing frontend/backend deployments must be updated together for the new
 status and executed field. Back up the database before updating.
 

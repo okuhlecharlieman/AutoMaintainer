@@ -128,6 +128,7 @@ class ReviewScore(BaseModel):
 
 class PipelineRun(BaseModel):
     owner: Optional[str] = None
+    demo: bool = False
     base_branch: Optional[str] = None
     base_sha: Optional[str] = None
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -166,7 +167,8 @@ class PipelineRun(BaseModel):
         # Restore datetime objects for DateTime columns
         serialized["created_at"] = self.created_at
         serialized["updated_at"] = self.updated_at
-        # github_token is stored in a separate column, not in JSON
+        # Never persist GitHub credentials on pipeline rows.
+        serialized["github_token"] = None
         return serialized
 
     def api_dump(self) -> dict[str, Any]:

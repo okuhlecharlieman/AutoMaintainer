@@ -204,6 +204,18 @@ class GitHubClient:
                 "tree_sha": new_tree_sha,
             }
 
+    async def ensure_repo_access(self, owner: str, repo: str, token: Optional[str], require_push: bool = True) -> Dict[str, Any]:
+        """Confirm the token can see the repository and, when required, push to it."""
+        if not token:
+            raise ValueError("A GitHub token is required to access this repository")
+        info = await self.get_repo_info(owner, repo, token=token)
+        permissions = info.get("permissions") or {}
+        if require_push and not (permissions.get("push") or permissions.get("admin") or permissions.get("maintain")):
+            raise ValueError("GitHub account does not have write access to this repository")
+        if not require_push and not (permissions.get("pull") or permissions.get("push") or permissions.get("admin")):
+            raise ValueError("GitHub account cannot read this repository")
+        return info
+
     async def list_user_repos(self, token: str) -> List[Dict[str, Any]]:
         """List repos the authenticated user has access to."""
         async with httpx.AsyncClient(timeout=self.DEFAULT_TIMEOUT) as client:

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import secrets
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -16,6 +18,27 @@ from models.orm import UserORM
 
 logger = logging.getLogger(__name__)
 
+_OAUTH_STATE_TTL = 600
+_oauth_states: dict[str, float] = {}
+
+
+def _issue_oauth_state() -> str:
+    now = time.time()
+    expired = [key for key, expiry in _oauth_states.items() if expiry < now]
+    for key in expired:
+        _oauth_states.pop(key, None)
+    state = secrets.token_urlsafe(24)
+    _oauth_states[state] = now + _OAUTH_STATE_TTL
+    return state
+
+
+def _consume_oauth_state(state: str | None) -> None:
+    if not state or state not in _oauth_states:
+        raise HTTPException(status_code=400, detail="Invalid or expired OAuth state")
+    expiry = _oauth_states.pop(state)
+    if expiry < time.time():
+        raise HTTPException(status_code=400, detail="Invalid or expired OAuth state")
+
 
 async def github_oauth_redirect(request: Request):
     """Redirect user to GitHub's OAuth authorize page."""
@@ -24,10 +47,12 @@ async def github_oauth_redirect(request: Request):
     if not settings.github_oauth_client_id:
         raise HTTPException(status_code=400, detail="GitHub OAuth is not configured")
 
+    state = _issue_oauth_state()
     github_auth_url = (
         "https://github.com/login/oauth/authorize"
         f"?client_id={settings.github_oauth_client_id}"
         f"&redirect_uri={settings.github_oauth_redirect_uri}"
+        f"&state={state}"
         "&scope=repo read:org user:email"
     )
     return RedirectResponse(url=github_auth_url)
@@ -36,6 +61,8 @@ async def github_oauth_redirect(request: Request):
 async def github_oauth_callback(request: Request):
     """Exchange GitHub OAuth code for access token, create/find user, issue JWT."""
     settings = get_settings()
+
+    _consume_oauth_state(request.query_params.get("state"))
 
     code = request.query_params.get("code")
     if not code:

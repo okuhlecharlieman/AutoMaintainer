@@ -60,7 +60,9 @@ export default function ApprovalGateway({ pipeline, onAction }: Props) {
         <div className="flex-1">
           <h3 className="text-white font-semibold text-lg">Human Approval Required</h3>
           <p className="text-amber-200/70 text-sm mt-1">
-            The AI team has completed their work. Review the changes before creating a PR.
+            {pipeline.demo
+              ? 'This is a demo run. Approving records the sample result and does not write to GitHub.'
+              : 'The AI team has completed their work. Review the changes before creating a PR.'}
           </p>
 
           {/* Summary */}
@@ -103,11 +105,11 @@ export default function ApprovalGateway({ pipeline, onAction }: Props) {
           )}
 
           {/* Risk indicators */}
-          {pipeline.security_findings.length > 0 && (
+          {pipeline.security_findings.some((finding) => ['critical', 'high', 'medium'].includes(finding.severity.toLowerCase())) && (
             <div className="mt-3 p-3 bg-red-900/20 border border-red-500/20 rounded-lg flex items-center gap-2">
               <AlertTriangle size={14} className="text-red-400 shrink-0" />
               <p className="text-red-400 text-xs font-medium">
-                {pipeline.security_findings.length} security finding(s) detected
+                {pipeline.security_findings.filter((finding) => ['critical', 'high', 'medium'].includes(finding.severity.toLowerCase())).length} security finding(s) detected
               </p>
             </div>
           )}
@@ -124,14 +126,16 @@ export default function ApprovalGateway({ pipeline, onAction }: Props) {
           <div className="flex gap-3 mt-5">
             {confirmApprove ? (
               <div className="flex items-center gap-2">
-                <span className="text-sm text-amber-200/70">Create a PR with these changes?</span>
+                <span className="text-sm text-amber-200/70">
+                  {pipeline.demo ? 'Finish this demo without opening a GitHub PR?' : 'Create a PR with these changes?'}
+                </span>
                 <button
                   onClick={handleApprove}
                   disabled={loading}
                   className="px-4 py-2 bg-am-success text-white rounded-lg font-medium text-sm hover:bg-emerald-600 transition-colors disabled:opacity-50 flex items-center gap-2"
                 >
                   {loading ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle size={16} />}
-                  Yes, Create PR
+                  {pipeline.demo ? 'Yes, finish demo' : 'Yes, Create PR'}
                 </button>
                 <button
                   onClick={() => setConfirmApprove(false)}
@@ -146,7 +150,7 @@ export default function ApprovalGateway({ pipeline, onAction }: Props) {
                 className="px-6 py-2.5 bg-am-success text-white rounded-lg font-medium text-sm hover:bg-emerald-600 transition-colors flex items-center gap-2"
               >
                 <CheckCircle size={16} />
-                Approve & Create PR
+                {pipeline.demo ? 'Approve demo result' : 'Approve & Create PR'}
               </button>
             )}
             {!confirmApprove && (

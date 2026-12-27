@@ -64,6 +64,7 @@ export interface PipelineRun {
   pr_title?: string;
   pr_body?: string;
   custom_instructions?: string;
+  demo?: boolean;
   created_at: string;
   updated_at: string;
   error_message?: string;
@@ -76,6 +77,7 @@ export interface PipelineListItem {
   issue_number: number;
   repo_url: string;
   status: PipelineStatus;
+  demo?: boolean;
   pr_url?: string;
   review_score?: number;
   files_changed: number;

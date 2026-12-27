@@ -9,6 +9,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   username: string | null;
   login: (username: string, password: string) => Promise<void>;
+  demoLogin: () => Promise<void>;
   githubLogin: () => void;
   logout: () => void;
 }
@@ -60,6 +61,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(TOKEN_KEY, data.access_token);
   }, []);
 
+  const demoLogin = useCallback(async () => {
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || '/api';
+    const res = await fetch(`${apiBase}/auth/demo`, { method: 'POST' });
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(error.detail || `Demo login failed: ${res.status}`);
+    }
+    const data = await res.json();
+    setToken(data.access_token);
+    localStorage.setItem(TOKEN_KEY, data.access_token);
+  }, []);
+
   const logout = useCallback(() => {
     setToken(null);
     localStorage.removeItem(TOKEN_KEY);
@@ -73,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const username = decodeUsername(token);
 
   return (
-    <AuthContext.Provider value={{ token, isAuthenticated: !!token, username, login, githubLogin, logout }}>
+    <AuthContext.Provider value={{ token, isAuthenticated: !!token, username, login, demoLogin, githubLogin, logout }}>
       {children}
     </AuthContext.Provider>
   );

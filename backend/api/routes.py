@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, func
 
-from core.auth import public_endpoint, require_api_key
+from core.auth import check_pipeline_start_limit, public_endpoint, require_api_key
 from core.config import get_settings
 from core.database import async_session
 from integrations.github import github_client
@@ -51,10 +51,18 @@ def _memory_key(repo_url: str, auth_info: dict) -> str:
 router = APIRouter(dependencies=[Depends(enforce_access)])
 
 
-async def _resolve_user_token(auth_info: dict) -> Optional[str]:
-    """Look up the authenticated user's GitHub OAuth token from the database."""
+def _is_demo_user(auth_info: dict) -> bool:
+    return auth_info.get("user") == "demo"
+
+
+async def _resolve_github_token(auth_info: dict) -> Optional[str]:
+    """Resolve a GitHub token for the current user without exposing it to the client."""
     username = auth_info.get("user")
-    if username in ("anonymous", "api_client", get_settings().admin_username, None):
+    settings = get_settings()
+    if username in ("anonymous", "api_client", settings.admin_username, None):
+        return settings.github_token or None
+
+    if username == "demo":
         return None
 
     async with async_session() as session:
@@ -66,6 +74,16 @@ async def _resolve_user_token(auth_info: dict) -> Optional[str]:
     if not user_token:
         raise HTTPException(status_code=401, detail="Reconnect GitHub before starting or approving a pipeline")
     return user_token
+
+
+async def _require_repo_access(repo_url: str, token: Optional[str]) -> None:
+    try:
+        owner, repo = github_client.parse_repo_url(repo_url)
+        await github_client.ensure_repo_access(owner, repo, token, require_push=True)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
 
 # ── Request models ─────────────────────────────────────────────────────────
@@ -83,12 +101,18 @@ class StartPipelineRequest(BaseModel):
     issue_body: str = Field(default="", max_length=65536)
     custom_instructions: str = Field(default="", max_length=8192)
 
-    @field_validator("repo_url", "issue_url")
+    @field_validator("repo_url")
     @classmethod
-    def validate_url(cls, value: str) -> str:
+    def validate_repo_url(cls, value: str) -> str:
+        github_client.parse_repo_url(value)
+        return value.rstrip("/")
+
+    @field_validator("issue_url")
+    @classmethod
+    def validate_issue_url(cls, value: str) -> str:
         parsed = urlparse(value)
-        if parsed.scheme not in ("https", "http") or not parsed.hostname:
-            raise ValueError("Must be a valid HTTP(S) URL")
+        if parsed.scheme != "https" or parsed.hostname != "github.com":
+            raise ValueError("issue_url must be an https://github.com URL")
         return parsed.geturl().rstrip("/")
 
 
@@ -149,8 +173,14 @@ class DemoPipelineRequest(BaseModel):
 @router.post("/pipelines/start", status_code=201)
 async def start_pipeline(request: StartPipelineRequest, auth_info: dict = Depends(require_api_key)):
     """Start a new pipeline for an issue."""
-    # Resolve per-user GitHub token
-    github_token = await _resolve_user_token(auth_info)
+    if _is_demo_user(auth_info):
+        raise HTTPException(status_code=403, detail="Demo sessions can only run the sample pipeline")
+    check_pipeline_start_limit(auth_info["user"])
+    github_token = await _resolve_github_token(auth_info)
+    await _require_repo_access(request.repo_url, github_token)
+    expected_issue_prefix = f"{request.repo_url}/issues/"
+    if not request.issue_url.startswith(expected_issue_prefix):
+        raise HTTPException(status_code=400, detail="issue_url must belong to the selected repository")
     try:
         pipeline = await orchestration_engine.start_pipeline(
             repo_url=request.repo_url,
@@ -169,22 +199,23 @@ async def start_pipeline(request: StartPipelineRequest, auth_info: dict = Depend
 
 @router.post("/pipelines/demo", status_code=201)
 async def start_demo_pipeline(request: DemoPipelineRequest, auth_info: dict = Depends(require_api_key)):
-    """Start a demo pipeline (no GitHub token required)."""
-    github_token = await _resolve_user_token(auth_info)
+    """Start a labelled demo pipeline that never calls GitHub or an LLM."""
+    check_pipeline_start_limit(auth_info["user"])
+    from services.demo import DEMO_ISSUE_BODY, DEMO_ISSUE_NUMBER, DEMO_ISSUE_TITLE, DEMO_REPO_URL
     try:
         pipeline = await orchestration_engine.start_pipeline(
-            repo_url=request.repo_url,
-            issue_url=f"{request.repo_url}/issues/{request.issue_number}",
-            issue_number=request.issue_number,
-            issue_title=request.issue_title,
-            issue_body=request.issue_body,
+            repo_url=DEMO_REPO_URL,
+            issue_url=f"{DEMO_REPO_URL}/issues/{DEMO_ISSUE_NUMBER}",
+            issue_number=request.issue_number or DEMO_ISSUE_NUMBER,
+            issue_title=request.issue_title or DEMO_ISSUE_TITLE,
+            issue_body=request.issue_body or DEMO_ISSUE_BODY,
             custom_instructions="",
-            github_token=github_token,
             owner=auth_info["user"],
+            demo=True,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"pipeline_id": pipeline.id, "status": pipeline.status.value}
+    return {"pipeline_id": pipeline.id, "status": pipeline.status.value, "demo": True}
 
 
 @router.get("/pipelines")
@@ -204,6 +235,7 @@ async def list_pipelines(
                 "issue_number": p.issue_number,
                 "repo_url": p.repo_url,
                 "status": p.status.value,
+                "demo": p.demo,
                 "pr_url": p.pr_url,
                 "review_score": p.review_score.overall if p.review_score else None,
                 "files_changed": len(p.code_changes),
@@ -229,7 +261,8 @@ async def get_pipeline(pipeline_id: str):
 @router.post("/pipelines/{pipeline_id}/approve")
 async def approve_pipeline(pipeline_id: str, request: ApproveRequest | None = None, auth_info: dict = Depends(require_api_key)):
     """Approve a pipeline awaiting human review."""
-    github_token = await _resolve_user_token(auth_info)
+    pipeline = orchestration_engine.get_pipeline(pipeline_id)
+    github_token = None if pipeline and pipeline.demo else await _resolve_github_token(auth_info)
     try:
         pipeline = await orchestration_engine.approve_pipeline(pipeline_id, github_token=github_token)
     except ValueError as e:
@@ -270,7 +303,14 @@ async def retry_pipeline(pipeline_id: str, body: Optional[RetryPipelineRequest] 
         raise HTTPException(status_code=404, detail="Pipeline not found")
     if pipeline.status.value not in ("failed", "rejected"):
         raise HTTPException(status_code=400, detail="Only failed or rejected pipelines can be retried")
-    github_token = await _resolve_user_token(auth_info)
+    check_pipeline_start_limit(auth_info["user"])
+    if pipeline.demo:
+        github_token = None
+    else:
+        if _is_demo_user(auth_info):
+            raise HTTPException(status_code=403, detail="Demo sessions can only run the sample pipeline")
+        github_token = await _resolve_github_token(auth_info)
+        await _require_repo_access(pipeline.repo_url, github_token)
     instructions = (body.custom_instructions if body else "") or pipeline.custom_instructions
     try:
         new_pipeline = await orchestration_engine.start_pipeline(
@@ -282,6 +322,7 @@ async def retry_pipeline(pipeline_id: str, body: Optional[RetryPipelineRequest] 
             custom_instructions=instructions,
             github_token=github_token,
             owner=auth_info["user"],
+            demo=pipeline.demo,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -379,7 +420,7 @@ async def list_models():
 @router.get("/repos")
 async def list_user_repos(auth_info: dict = Depends(require_api_key)):
     """List GitHub repos the authenticated user has access to."""
-    user_token = await _resolve_user_token(auth_info)
+    user_token = await _resolve_github_token(auth_info)
     if not user_token:
         raise HTTPException(status_code=400, detail="No GitHub token available — sign in with GitHub first")
     try:

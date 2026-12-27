@@ -167,7 +167,7 @@ export default function PipelinesPage() {
                         <span className="text-sm text-am-muted flex items-center gap-1">
                           <FlaskConical size={12} /> {p.tests_passed}/{p.tests_total}
                         </span>
-                        <StatusBadge status={p.status} />
+                        <StatusBadge status={p.status} demo={p.demo} />
                         <span className="text-xs text-am-muted flex items-center gap-1">
                           <Clock size={12} />
                           {formatDistanceToNow(new Date(p.created_at), { addSuffix: true })}

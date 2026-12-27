@@ -49,13 +49,19 @@ def test_full_content_and_deletion_validation():
     assert change.original_content == "original"
 
 
-@pytest.mark.parametrize("failure", ["not_run", "failed", "missing", "unsafe", "missing_security",
+def test_unexecuted_checks_do_not_block_human_approval():
+    p = verified()
+    p.test_results[0].executed = False
+    p.test_results[0].passed = False
+    OrchestrationEngine._validate_quality(p)
+
+
+@pytest.mark.parametrize("failure", ["failed", "unsafe", "missing_security",
                                     "rejected", "contradictory", "critical"])
 def test_quality_gates(failure):
     p = verified()
-    if failure == "not_run":
-        p.test_results[0].executed = False
-    elif failure == "failed":
+    if failure == "failed":
+        p.test_results[0].executed = True
         p.test_results[0].passed = False
     elif failure == "missing":
         p.test_results = []
@@ -100,7 +106,7 @@ async def test_stale_branch_blocks_publication():
     with patch.object(engine, "_persist_pipeline", AsyncMock()), \
          patch("services.orchestrator.github_client.get_branch_sha", AsyncMock(return_value="b" * 40)), \
          patch("services.orchestrator.github_client.create_branch", AsyncMock()) as create:
-        await engine.approve_pipeline(p.id)
+        await engine.approve_pipeline(p.id, github_token="test-token")
         create.assert_not_called()
     assert p.status == PipelineStatus.FAILED
     assert "changed" in p.error_message

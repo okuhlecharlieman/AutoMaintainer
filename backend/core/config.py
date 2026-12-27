@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     jwt_expiration_hours: int = Field(default=24, ge=1, le=168)  # Token lifetime (1–168 hours)
     admin_username: str = "admin"
     admin_password: str = ""  # Must be set when auth_enabled=True
+    demo_access_enabled: bool = True  # Recruiter demo login; no GitHub or LLM required
 
     # ── Sandbox ────────────────────────────────────────────────────────
     sandbox_enabled: bool = False
@@ -82,6 +83,7 @@ class Settings(BaseSettings):
 
     # ── Request limits ─────────────────────────────────────────────────
     max_request_size_mb: int = Field(default=10, ge=1, le=100)
+    pipeline_start_limit: int = Field(default=5, ge=1, le=60)  # starts per user per 10 minutes
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 

@@ -143,6 +143,15 @@ async def login(request: LoginRequest):
     return {"access_token": token, "token_type": "bearer"}
 
 
+@app.post("/api/auth/demo", dependencies=[Depends(public_endpoint)])
+async def demo_login():
+    """Issue a demo session for recruiters. No GitHub or admin password required."""
+    if not get_settings().demo_access_enabled:
+        raise HTTPException(status_code=403, detail="Demo access is disabled")
+    token = create_access_token("demo")
+    return {"access_token": token, "token_type": "bearer", "user": "demo"}
+
+
 # ── GitHub OAuth endpoints (public — registered on app to bypass router-level auth) ──
 
 @app.get("/api/auth/github", dependencies=[Depends(public_endpoint)])

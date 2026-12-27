@@ -123,9 +123,12 @@ export default function PipelineDetailPage() {
                 <h1 className="text-2xl font-bold text-white">
                   #{pipeline.issue_number} {pipeline.issue_title}
                 </h1>
-                <StatusBadge status={pipeline.status} size="md" />
+                <StatusBadge status={pipeline.status} size="md" demo={pipeline.demo} />
               </div>
               <p className="text-am-muted text-sm">{pipeline.repo_url}</p>
+              {pipeline.demo && (
+                <p className="text-amber-300 text-sm mt-1">Demo run: sample data only, no GitHub writes.</p>
+              )}
               {pipeline.pr_url && (
                 <a href={pipeline.pr_url} target="_blank" rel="noopener noreferrer" className="text-am-accent text-sm hover:text-am-accent-light mt-1 inline-flex items-center gap-1.5 transition-colors">
                   <ExternalLink size={14} />

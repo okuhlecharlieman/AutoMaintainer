@@ -105,7 +105,7 @@ export const api = {
     issue_number?: number;
     issue_title?: string;
     issue_body?: string;
-  }): Promise<{ pipeline_id: string; status: string }> {
+  }): Promise<{ pipeline_id: string; status: string; demo?: boolean }> {
     return fetchAPI('/pipelines/demo', {
       method: 'POST',
       body: JSON.stringify(data || {}),

@@ -38,37 +38,64 @@ export default function LiveActivityPanel({ pipelineId, status }: Props) {
 
   useEffect(() => {
     const url = api.getPipelineEventsUrl(pipelineId);
-    const es = new EventSource(url);
-    eventSourceRef.current = es;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('automaintainer_token') : null;
+    const controller = new AbortController();
+    let cancelled = false;
 
-    es.onopen = () => setConnected(true);
-    es.onerror = () => setConnected(false);
-
-    es.onmessage = (msg) => {
-      try {
-        const data = JSON.parse(msg.data);
-        if (data.event_type === 'heartbeat') return;
-
-        if (data.event_type === 'agent_start') {
-          setCurrentAgent(data.agent_role);
-          setCurrentPhase(data.data?.phase || null);
-          setStageStartTime(Date.now());
-        } else if (data.event_type === 'agent_complete') {
-          setCurrentAgent(null);
-          setCurrentPhase(null);
-        } else if (data.event_type === 'pipeline_failed' || data.event_type === 'awaiting_approval') {
-          setCurrentAgent(null);
-          setCurrentPhase(null);
-        }
-
-        setEvents((prev) => [...prev.slice(-20), { ...data, id: `${Date.now()}-${Math.random()}` }]);
-      } catch {
-        // ignore parse errors
+    const handleEvent = (data: LiveEvent & { data?: Record<string, unknown> }) => {
+      if (data.event_type === 'heartbeat') return;
+      if (data.event_type === 'agent_start') {
+        setCurrentAgent(data.agent_role || null);
+        setCurrentPhase((data.data?.phase as string) || null);
+        setStageStartTime(Date.now());
+      } else if (data.event_type === 'agent_complete') {
+        setCurrentAgent(null);
+        setCurrentPhase(null);
+      } else if (data.event_type === 'pipeline_failed' || data.event_type === 'awaiting_approval') {
+        setCurrentAgent(null);
+        setCurrentPhase(null);
       }
+      setEvents((prev) => [...prev.slice(-20), { ...data, id: `${Date.now()}-${Math.random()}` }]);
     };
 
+    (async () => {
+      try {
+        const res = await fetch(url, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          setConnected(false);
+          return;
+        }
+        setConnected(true);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (!cancelled) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split('\n\n');
+          buffer = parts.pop() || '';
+          for (const part of parts) {
+            const line = part.split('\n').find((entry) => entry.startsWith('data: '));
+            if (!line) continue;
+            try {
+              handleEvent(JSON.parse(line.slice(6)));
+            } catch {
+              // ignore parse errors
+            }
+          }
+        }
+      } catch {
+        if (!cancelled) setConnected(false);
+      }
+    })();
+
     return () => {
-      es.close();
+      cancelled = true;
+      controller.abort();
       eventSourceRef.current = null;
     };
   }, [pipelineId]);

@@ -6,11 +6,13 @@ import { getIcon } from '@/lib/icons';
 interface StatusBadgeProps {
   status: PipelineStatus;
   size?: 'sm' | 'md';
+  demo?: boolean;
 }
 
-export default function StatusBadge({ status, size = 'sm' }: StatusBadgeProps) {
+export default function StatusBadge({ status, size = 'sm', demo = false }: StatusBadgeProps) {
   const config = STATUS_CONFIG[status];
   if (!config) return null;
+  const label = demo && status === 'pr_created' ? 'Demo Complete' : config.label;
 
   const Icon = getIcon(config.icon);
 
@@ -26,7 +28,7 @@ export default function StatusBadge({ status, size = 'sm' }: StatusBadgeProps) {
       }}
     >
       <Icon size={size === 'sm' ? 12 : 14} />
-      {config.label}
+      {label}
     </span>
   );
 }

@@ -40,12 +40,20 @@ async def init_db():
         await conn.run_sync(Base.metadata.create_all)
         # Additive migration for existing installations. Legacy runs remain admin-only.
         columns = await conn.run_sync(lambda c: {x["name"] for x in inspect(c).get_columns("pipelines")})
-        for name, sql_type in (("owner", "VARCHAR(256)"), ("base_branch", "VARCHAR(256)"), ("base_sha", "VARCHAR(64)")):
+        for name, sql_type in (
+            ("owner", "VARCHAR(256)"),
+            ("base_branch", "VARCHAR(256)"),
+            ("base_sha", "VARCHAR(64)"),
+            ("demo", "BOOLEAN DEFAULT 0"),
+        ):
             if name not in columns:
                 await conn.execute(text(f"ALTER TABLE pipelines ADD COLUMN {name} {sql_type}"))
         # Historical 'merged' meant only that a PR had been created.
         if "owner" not in columns:
             await conn.execute(text("UPDATE pipelines SET status = 'pr_created' WHERE status = 'merged'"))
+        # Drop any previously persisted GitHub tokens from pipeline rows.
+        if "github_token" in columns:
+            await conn.execute(text("UPDATE pipelines SET github_token = NULL WHERE github_token IS NOT NULL"))
 
 
 async def check_db_health() -> bool:

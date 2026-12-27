@@ -18,6 +18,21 @@ from core.config import get_settings
 from services.change_validation import safe_path
 
 
+async def _token_for_pipeline(pipeline) -> str:
+    settings = get_settings()
+    owner = getattr(pipeline, "owner", None)
+    if owner in (None, "anonymous", "api_client", settings.admin_username) or getattr(pipeline, "demo", False):
+        return settings.github_token
+    from sqlalchemy import select
+    from core.database import async_session
+    from models.orm import UserORM
+    async with async_session() as session:
+        result = await session.execute(
+            select(UserORM.github_access_token).where(UserORM.github_username == owner)
+        )
+        return result.scalar_one_or_none() or settings.github_token
+
+
 async def run_process(command, *, cwd=None, env=None, timeout=30):
     proc = await asyncio.create_subprocess_exec(
         *command, cwd=cwd, env=env, start_new_session=True,
@@ -104,7 +119,7 @@ class SandboxExecutor:
             # Git gets credentials only for fetching. Docker never receives these variables.
             env = {"PATH": os.environ.get("PATH", ""), "HOME": tmp,
                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
-            token = pipeline.github_token or settings.github_token
+            token = await _token_for_pipeline(pipeline)
             if token:
                 auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
                 env.update(GIT_CONFIG_COUNT="1",

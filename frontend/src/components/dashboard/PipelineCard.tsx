@@ -23,7 +23,7 @@ export default function PipelineCard({ pipeline }: Props) {
             </h3>
             <p className="text-am-muted text-xs mt-1 truncate">{pipeline.repo_url}</p>
           </div>
-          <StatusBadge status={pipeline.status} />
+          <StatusBadge status={pipeline.status} demo={pipeline.demo} />
         </div>
 
         <div className="flex items-center gap-4 text-xs text-am-muted">

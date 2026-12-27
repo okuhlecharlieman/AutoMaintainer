@@ -132,7 +132,7 @@ export default function PipelineDetailPage() {
               {pipeline.pr_url && (
                 <a href={pipeline.pr_url} target="_blank" rel="noopener noreferrer" className="text-am-accent text-sm hover:text-am-accent-light mt-1 inline-flex items-center gap-1.5 transition-colors">
                   <ExternalLink size={14} />
-                  View Pull Request
+                  {pipeline.demo ? 'View sample draft PR' : 'View Pull Request'}
                 </a>
               )}
               {pipeline.custom_instructions && (
@@ -347,8 +347,10 @@ export default function PipelineDetailPage() {
           {/* Error display */}
           {pipeline.error_message && (
             <div className="bg-red-900/20 border border-red-500/30 rounded-xl p-4">
-              <p className="text-red-400 font-medium text-sm">Pipeline Error</p>
-              <p className="text-red-300/80 text-xs mt-1 font-mono">{pipeline.error_message}</p>
+              <p className="text-red-400 font-medium text-sm">
+                {pipeline.failed_at_status ? `Failed during ${pipeline.failed_at_status.replace(/_/g, ' ')}` : 'Pipeline failed'}
+              </p>
+              <p className="text-red-300/90 text-sm mt-1">{pipeline.error_message}</p>
             </div>
           )}
         </div>

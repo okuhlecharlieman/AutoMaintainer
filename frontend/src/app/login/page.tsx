@@ -29,7 +29,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await demoLogin();
-      router.push('/');
+      router.push('/welcome');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Demo login failed');
     } finally {

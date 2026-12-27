@@ -1,58 +1,74 @@
 # AutoMaintainer
 
-AutoMaintainer turns a GitHub issue into a reviewed code change and a pull request. A Next.js dashboard starts the run, a FastAPI backend orchestrates specialised agents, and a human approves the result before anything is published.
+AutoMaintainer turns a GitHub issue into a reviewed code change and a draft pull request. A Next.js dashboard starts the run, a FastAPI backend orchestrates specialised agents, and a human approves the result before anything is published.
 
 **Live frontend for this repository:** [https://automaintainer-frontend.vercel.app](https://automaintainer-frontend.vercel.app)  
-**Live backend:** [https://automaintainer-backend.onrender.com](https://automaintainer-backend.onrender.com) (`/health` is public)
+**Live backend:** [https://automaintainer-backend.onrender.com](https://automaintainer-backend.onrender.com) (`/health` and `/api/health` are public)
 
 The GitHub homepage currently points at `https://auto-maintainer.vercel.app`. That deployment is a different application and is not this codebase. The old Render static frontend URL returns 404 and is omitted here.
 
+## Features
+
+- Recruiter demo with a public landing page and one-click sample pipeline
+- Eight visible stages: Analyze, Plan, Develop, Test, Security, Review, Document, Approve
+- Live OpenRouter catalog fallback when a configured free model is retired
+- Pipeline ownership, repo write checks, and admin-only settings
+- Status banner for Render cold starts, unreachable backends, and missing config
+- Actionable stage errors that name the model used and suggest a fix
+- Optional sandbox demo that opens draft pull requests only
+
 ## What it does
 
-1. Sign in with the admin account, GitHub OAuth, or the recruiter demo.
+1. Open `/welcome` and click **Try the demo**, or sign in with admin or GitHub.
 2. Pick a repository you can write to and choose an issue.
 3. Agents analyse the issue, plan the change, write code, check tests, scan security, review, and draft PR notes.
-4. You approve or reject. Approval opens a GitHub pull request. Demo runs stop before any GitHub write.
+4. You approve or reject. Approval opens a GitHub pull request. The canned demo shows a sample draft-PR link and does not write to GitHub.
 
 ## Architecture
 
-```
-Browser (Next.js)
-    |  JWT
-    v
-FastAPI backend
-    |-- Auth: admin login, GitHub OAuth, demo session
-    |-- Access control: pipeline owner + repo write check
-    |-- Orchestrator: analyst -> architect -> developer -> QA -> security -> reviewer -> docs
-    |-- LLM registry with fallback when a provider/model is unavailable
-    |-- Optional Docker worker for repository checks
-    v
-GitHub API (read issue/repo, open PR)     SQLite (pipelines, users, memory)
+```mermaid
+flowchart TD
+  Browser[Next.js dashboard] -->|JWT| API[FastAPI backend]
+  API --> Auth[Admin login / GitHub OAuth / demo session]
+  API --> Access[Owner checks and repo write access]
+  API --> Agents[Analyze → Plan → Develop → Test → Security → Review → Document]
+  Agents --> Models[OpenRouter catalog cache and live free-model fallback]
+  Agents --> Worker[Optional Docker check worker]
+  API --> GitHub[GitHub API: read issue, open draft or regular PR]
+  API --> DB[(SQLite: pipelines, users, memory)]
 ```
 
 ## Stack
 
 - Frontend: Next.js 15, React 19, TypeScript, Tailwind CSS
 - Backend: FastAPI, SQLAlchemy, SQLite
-- Models: any OpenAI-compatible provider configured in `LLM_MODELS`
+- Models: OpenRouter free models, with live catalog fallback
 - GitHub: OAuth for user repos, optional server token for admin runs
 
 ## Demo for recruiters
 
 1. Open the live frontend or run the app locally.
-2. On the login page, choose **Try the recruiter demo**.
-3. Click **Run Demo Pipeline**.
-4. Watch the sample login-validation issue move through each agent.
-5. Approve the demo result. No GitHub pull request is created.
+2. On `/welcome`, click **Try the demo**.
+3. Watch the sample login-validation issue move through all eight stages.
+4. Review the diff, test results, and review notes.
+5. Approve the demo result. The page shows a sample draft-PR link. No GitHub write happens.
 
 Demo mode needs no GitHub account and no AI API key.
 
+Optional real sandbox demo: set `DEMO_SANDBOX_ENABLED=true`, `DEMO_SANDBOX_REPO=https://github.com/owner/repo`, and a `GITHUB_TOKEN` that can write to that repo. Approval then opens a draft pull request only.
+
 ## Screenshots
 
-Local demo screenshots are stored in `docs/screenshots/` after a demo run:
+- `docs/screenshots/welcome.png` — landing page and Try the demo
+- `docs/screenshots/login.png` — sign-in
+- `docs/screenshots/demo-pipeline.png` — sample pipeline
+- `docs/screenshots/demo-approved.png` — approved demo with sample draft-PR link
 
-- `docs/screenshots/login.png` — sign-in and recruiter demo entry
-- `docs/screenshots/demo-pipeline.png` — sample pipeline awaiting approval
+## Demo video
+
+Placeholder for a 60-second demo video or GIF:
+
+`docs/demo-walkthrough.mp4` (not recorded in this change)
 
 ## Local setup
 
@@ -64,7 +80,6 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# Fill in ADMIN_PASSWORD and, for live runs, LLM_MODELS plus a GitHub token or OAuth app.
 uvicorn main:app --reload --port 8000
 ```
 
@@ -77,7 +92,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000/welcome](http://localhost:3000/welcome).
 
 ### Tests
 
@@ -88,7 +103,7 @@ cd frontend && npx tsc --noEmit && npm run lint && npm run build
 
 ## Environment variables
 
-See [`.env.example`](.env.example) for the full list. Required values after merge:
+See [`.env.example`](.env.example). After merge, set:
 
 | Variable | Where | Purpose |
 |---|---|---|
@@ -101,28 +116,20 @@ See [`.env.example`](.env.example) for the full list. Required values after merg
 | `GITHUB_OAUTH_CLIENT_ID` / `SECRET` / `REDIRECT_URI` | Render | GitHub sign-in |
 | `GITHUB_TOKEN` | Render | Optional admin fallback token |
 | `DEMO_ACCESS_ENABLED` | Render | Recruiter demo login (`true` by default) |
+| `DEMO_SANDBOX_ENABLED` | Render | Optional real demo against a sandbox repo |
+| `DEMO_SANDBOX_REPO` | Render | Sandbox repo URL for that optional demo |
 | `SANDBOX_*` | Render | Optional Docker verification worker |
 
-Never put API keys in the frontend except `NEXT_PUBLIC_API_URL`.
-
-## Live GitHub flow
-
-1. Create a GitHub OAuth App with callback `https://automaintainer-backend.onrender.com/api/auth/github/callback`.
-2. Sign in with GitHub.
-3. Start a custom issue on a repository that account can push to.
-4. Wait for **Awaiting Approval**, review the diff, then approve to open a PR.
-
-If a configured model returns 404/5xx or times out, the backend tries the other configured models and surfaces a clear error if none work.
+`/api/health` reports whether LLM, GitHub OAuth, JWT, and CORS config are present or missing. It never returns the values.
 
 ## Known limitations
 
-- Demo mode is labelled sample data. It does not call GitHub or an LLM.
-- Render's free web service does not include Docker, so repository checks are reported as **Not run** unless a separate worker image is configured. Failed executed checks still block approval.
-- GitHub OAuth tokens are stored in the backend database. Pipeline rows no longer keep a copy of those tokens.
+- The canned demo is labelled sample data. It does not call GitHub or an LLM.
+- Render's free web service can sleep. The frontend waits and retries during that cold start.
+- Render has no Docker worker, so repository checks stay **Not run** unless a worker image is added.
+- GitHub OAuth tokens remain in the backend database.
 - The app opens pull requests; it does not merge them.
-- Free-tier model providers can rate-limit or retire model IDs. The backend caches the live OpenRouter catalog and falls back to currently listed `:free` models when a configured ID disappears.
-- This repository's current Vercel project is `automaintainer-frontend`. After merge, confirm that project is the one recruiters open.
 
 ## License
 
-MIT. See the license text previously published with this repository.
+MIT.

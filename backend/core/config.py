@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     admin_username: str = "admin"
     admin_password: str = ""  # Must be set when auth_enabled=True
     demo_access_enabled: bool = True  # Recruiter demo login; no GitHub or LLM required
+    demo_sandbox_enabled: bool = False
+    demo_sandbox_repo: str = ""  # Optional https://github.com/owner/repo for a real draft-PR demo
 
     # ── Sandbox ────────────────────────────────────────────────────────
     sandbox_enabled: bool = False

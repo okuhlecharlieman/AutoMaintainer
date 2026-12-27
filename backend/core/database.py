@@ -45,6 +45,7 @@ async def init_db():
             ("base_branch", "VARCHAR(256)"),
             ("base_sha", "VARCHAR(64)"),
             ("demo", "BOOLEAN DEFAULT 0"),
+            ("draft_pr", "BOOLEAN DEFAULT 0"),
         ):
             if name not in columns:
                 await conn.execute(text(f"ALTER TABLE pipelines ADD COLUMN {name} {sql_type}"))

@@ -109,9 +109,34 @@ app.add_middleware(
 
 # ── Public health endpoints (no auth) ──────────────────────────────────────
 
+def _config_presence() -> dict:
+    current = get_settings()
+    jwt_ready = bool(current.jwt_secret or current.auth_token or current.admin_password)
+    cors_ready = bool(current.cors_origins.strip())
+    return {
+        "llm": "present" if current.get_model_configs() else "missing",
+        "github_oauth": "present" if current.github_oauth_client_id and current.github_oauth_client_secret else "missing",
+        "jwt_secret": "present" if jwt_ready else "missing",
+        "cors": "present" if cors_ready else "missing",
+    }
+
+
 @app.get("/health", dependencies=[Depends(public_endpoint)])
 async def root_health_check():
     return {"status": "healthy", "service": "automaintainer-backend"}
+
+
+@app.get("/api/health", dependencies=[Depends(public_endpoint)])
+async def api_health_check():
+    """Public health payload for the frontend status banner. Never includes secret values."""
+    config = _config_presence()
+    missing = [name for name, state in config.items() if state == "missing"]
+    return {
+        "status": "healthy" if not missing else "degraded",
+        "service": "automaintainer-backend",
+        "config": config,
+        "missing": missing,
+    }
 
 
 @app.head("/health", dependencies=[Depends(public_endpoint)])

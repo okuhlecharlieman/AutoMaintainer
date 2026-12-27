@@ -111,8 +111,19 @@ class OrchestrationEngine:
         """Get the model alias + slug for the agent running at a given pipeline status."""
         role = self._STATUS_TO_ROLE.get(status_value, "")
         if role:
+            agent = next((item for item in self.agents.values() if item.role.value == role), None)
+            if agent:
+                used = agent.used_model_label()
+                if used and used != "unknown":
+                    return used
             return llm_registry.resolve_model_for_role(role)
         return "unknown"
+
+    def _record_model(self, agent, message, event_data: Dict[str, Any]) -> str:
+        model = agent.used_model_label()
+        message.metadata["model"] = model
+        event_data["model"] = model
+        return model
 
     async def _learn_from_failure(self, pipeline: PipelineRun, context: Dict[str, Any], error: str):
         """Learn from pipeline failures so future retries are smarter."""
@@ -337,6 +348,7 @@ class OrchestrationEngine:
         github_token: Optional[str] = None,
         owner: Optional[str] = None,
         demo: bool = False,
+        draft_pr: bool = False,
     ) -> PipelineRun:
         # Check concurrency limit
         if len(self._running) >= get_settings().max_concurrent_pipelines:
@@ -348,6 +360,7 @@ class OrchestrationEngine:
         pipeline = PipelineRun(
             owner=owner,
             demo=demo,
+            draft_pr=draft_pr,
             repo_url=repo_url,
             issue_url=issue_url,
             issue_number=issue_number,
@@ -440,12 +453,14 @@ class OrchestrationEngine:
                 pipeline.analysis = analysis
                 duration_ms = int((time.perf_counter() - stage_start) * 1000)
                 analysis_result["message"].metadata["duration_ms"] = duration_ms
+                complete_data = {"summary": analysis.summary, "duration_ms": duration_ms}
+                self._record_model(analyst, analysis_result["message"], complete_data)
                 pipeline.agent_messages.append(analysis_result["message"])
 
                 await self._emit_event(PipelineEvent(
                     pipeline_id=pipeline.id, event_type="agent_complete",
                     agent_role=AgentRole.ISSUE_ANALYST,
-                    data={"summary": analysis.summary, "duration_ms": duration_ms},
+                    data=complete_data,
                 ))
 
                 # Fetch affected file contents
@@ -472,12 +487,14 @@ class OrchestrationEngine:
                 context["architecture_plan"] = arch_result["architecture_plan"]
                 duration_ms = int((time.perf_counter() - stage_start) * 1000)
                 arch_result["message"].metadata["duration_ms"] = duration_ms
+                complete_data = {"duration_ms": duration_ms}
+                self._record_model(architect, arch_result["message"], complete_data)
                 pipeline.agent_messages.append(arch_result["message"])
 
                 await self._emit_event(PipelineEvent(
                     pipeline_id=pipeline.id, event_type="agent_complete",
                     agent_role=AgentRole.ARCHITECT,
-                    data={"duration_ms": duration_ms},
+                    data=complete_data,
                 ))
 
                 # Phase 4: Development
@@ -497,12 +514,14 @@ class OrchestrationEngine:
                 pipeline.code_changes = code_changes
                 duration_ms = int((time.perf_counter() - stage_start) * 1000)
                 dev_result["message"].metadata["duration_ms"] = duration_ms
+                complete_data = {"files_changed": len(code_changes), "duration_ms": duration_ms}
+                self._record_model(developer, dev_result["message"], complete_data)
                 pipeline.agent_messages.append(dev_result["message"])
 
                 await self._emit_event(PipelineEvent(
                     pipeline_id=pipeline.id, event_type="agent_complete",
                     agent_role=AgentRole.DEVELOPER,
-                    data={"files_changed": len(code_changes), "duration_ms": duration_ms},
+                    data=complete_data,
                 ))
 
                 if not code_changes:
@@ -538,12 +557,14 @@ class OrchestrationEngine:
                 pipeline.test_results = qa_result["test_results"]
                 duration_ms = int((time.perf_counter() - stage_start) * 1000)
                 qa_result["message"].metadata["duration_ms"] = duration_ms
+                complete_data = {"tests_passed": sum(1 for t in qa_result["test_results"] if t.passed), "duration_ms": duration_ms}
+                self._record_model(qa, qa_result["message"], complete_data)
                 pipeline.agent_messages.append(qa_result["message"])
 
                 await self._emit_event(PipelineEvent(
                     pipeline_id=pipeline.id, event_type="agent_complete",
                     agent_role=AgentRole.QA_TESTER,
-                    data={"tests_passed": sum(1 for t in qa_result["test_results"] if t.passed), "duration_ms": duration_ms},
+                    data=complete_data,
                 ))
 
                 if any(t.executed and not t.passed for t in pipeline.test_results):
@@ -565,12 +586,14 @@ class OrchestrationEngine:
                 pipeline.security_findings = sec_result["security_findings"]
                 duration_ms = int((time.perf_counter() - stage_start) * 1000)
                 sec_result["message"].metadata["duration_ms"] = duration_ms
+                complete_data = {"findings": len(sec_result["security_findings"]), "duration_ms": duration_ms}
+                self._record_model(security, sec_result["message"], complete_data)
                 pipeline.agent_messages.append(sec_result["message"])
 
                 await self._emit_event(PipelineEvent(
                     pipeline_id=pipeline.id, event_type="agent_complete",
                     agent_role=AgentRole.SECURITY,
-                    data={"findings": len(sec_result["security_findings"]), "duration_ms": duration_ms},
+                    data=complete_data,
                 ))
 
                 if (sec_result.get("security_safe") is not True
@@ -593,12 +616,14 @@ class OrchestrationEngine:
                 pipeline.review_score = review_result["review_score"]
                 duration_ms = int((time.perf_counter() - stage_start) * 1000)
                 review_result["message"].metadata["duration_ms"] = duration_ms
+                complete_data = {"approved": review_result["approved"], "score": review_result["review_score"].overall, "duration_ms": duration_ms}
+                self._record_model(reviewer, review_result["message"], complete_data)
                 pipeline.agent_messages.append(review_result["message"])
 
                 await self._emit_event(PipelineEvent(
                     pipeline_id=pipeline.id, event_type="agent_complete",
                     agent_role=AgentRole.REVIEWER,
-                    data={"approved": review_result["approved"], "score": review_result["review_score"].overall, "duration_ms": duration_ms},
+                    data=complete_data,
                 ))
 
                 self._validate_quality(pipeline)
@@ -619,12 +644,14 @@ class OrchestrationEngine:
                 pipeline.pr_body = docs_result.get("pr_body", "")
                 duration_ms = int((time.perf_counter() - stage_start) * 1000)
                 docs_result["message"].metadata["duration_ms"] = duration_ms
+                complete_data = {"duration_ms": duration_ms}
+                self._record_model(docs, docs_result["message"], complete_data)
                 pipeline.agent_messages.append(docs_result["message"])
 
                 await self._emit_event(PipelineEvent(
                     pipeline_id=pipeline.id, event_type="agent_complete",
                     agent_role=AgentRole.DOCUMENTATION,
-                    data={"duration_ms": duration_ms},
+                    data=complete_data,
                 ))
 
                 # Phase 9: Awaiting Human Approval
@@ -669,7 +696,8 @@ class OrchestrationEngine:
                 logger.error("Pipeline %s: agent timed out at %s after %ds (model: %s)", pipeline.id, agent_name, timeout_used, model_used)
                 pipeline.failed_at_status = pipeline.status.value
                 pipeline.status = PipelineStatus.FAILED
-                pipeline.error_message = f"Agent timed out at {agent_name} stage (>{timeout_used}s). Model used: {model_used}. The LLM may be overloaded — try again later or use a different model."
+                from services.pipeline_errors import classify_pipeline_error
+                pipeline.error_message = classify_pipeline_error(agent_name, f"timed out after {timeout_used}s", model_used)
                 pipeline.updated_at = _now()
                 await self._persist_pipeline(pipeline)
                 await self._emit_event(PipelineEvent(
@@ -686,7 +714,8 @@ class OrchestrationEngine:
                 pipeline.failed_at_status = pipeline.status.value
                 pipeline.status = PipelineStatus.FAILED
                 error_str = str(e)
-                pipeline.error_message = f"{error_str} [Model: {model_used}]"
+                from services.pipeline_errors import classify_pipeline_error
+                pipeline.error_message = classify_pipeline_error(agent_name, error_str, model_used)
                 pipeline.updated_at = _now()
                 await self._persist_pipeline(pipeline)
                 await self._emit_event(PipelineEvent(
@@ -756,12 +785,13 @@ class OrchestrationEngine:
 
         if pipeline.demo:
             pipeline.status = PipelineStatus.PR_CREATED
-            pipeline.pr_url = None
+            pipeline.pr_url = "https://github.com/automaintainer/demo-login-app/pull/17"
+            pipeline.draft_pr = True
             pipeline.updated_at = _now()
             await self._persist_pipeline(pipeline)
             await self._emit_event(PipelineEvent(
                 pipeline_id=pipeline_id, event_type="pipeline_approved",
-                data={"pr_url": None, "status": pipeline.status.value, "demo": True},
+                data={"pr_url": pipeline.pr_url, "status": pipeline.status.value, "demo": True, "draft": True},
             ))
             return pipeline
 
@@ -802,6 +832,7 @@ class OrchestrationEngine:
                 head=branch_name,
                 base=pipeline.base_branch,
                 token=token,
+                draft=pipeline.draft_pr or pipeline.demo,
             )
             pipeline.pr_url = pr.get("html_url", "")
             pipeline.status = PipelineStatus.PR_CREATED

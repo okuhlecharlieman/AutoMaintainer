@@ -99,7 +99,8 @@ async def test_demo_pipeline_reaches_approval_without_github_or_llm():
         assert pipeline.code_changes
         approved = await engine.approve_pipeline(pipeline.id)
         assert approved.status == PipelineStatus.PR_CREATED
-        assert not approved.pr_url
+        assert approved.pr_url == "https://github.com/automaintainer/demo-login-app/pull/17"
+        assert approved.draft_pr is True
 
 
 def test_oauth_redirect_includes_state(client):

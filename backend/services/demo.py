@@ -90,7 +90,7 @@ async def run_demo_pipeline(engine, pipeline: PipelineRun) -> None:
             pipeline_id=pipeline.id, event_type="agent_start",
             agent_role=role, data={"phase": phase, "demo": True},
         ))
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.7)
         _apply_stage(pipeline, role)
         pipeline.updated_at = _now()
         await engine._persist_pipeline(pipeline)
@@ -130,14 +130,19 @@ def _apply_stage(pipeline: PipelineRun, role: AgentRole) -> None:
         )
         pipeline.agent_messages.append(_message(
             role,
-            "**Issue analysis complete**\n\nThe login helper throws on a missing password. "
-            "The fix should return a validation error instead of crashing the form.",
+            "**Issue analysis complete**\n\n"
+            "The login helper throws when the password is empty, so the form returns HTTP 500. "
+            "Requirements: keep email checks, reject blank passwords with `Password is required`, "
+            "and leave successful sign-in unchanged. Affected file: `src/auth/validateLogin.ts`.",
+            metadata={"model": "demo-fixture", "demo": True},
         ))
     elif role == AgentRole.ARCHITECT:
         pipeline.agent_messages.append(_message(
             role,
-            "**Architecture plan**\n\nKeep validation in `validateLogin.ts`. "
-            "Return `{ ok: false, error }` rather than throwing, and leave the form submit path unchanged.",
+            "**Architecture plan**\n\n"
+            "Keep validation in `validateLogin.ts`. Return `{ ok: false, error }` instead of throwing, "
+            "and let the form render the error string. No new dependencies and no API changes.",
+            metadata={"model": "demo-fixture", "demo": True},
         ))
     elif role == AgentRole.DEVELOPER:
         pipeline.code_changes = [CodeChange(
@@ -146,25 +151,40 @@ def _apply_stage(pipeline: PipelineRun, role: AgentRole) -> None:
             new_content=FIXED_LOGIN,
             change_type="modify",
             language="typescript",
-            diff="-  throw new Error(\"Invalid email\");\n+  return { ok: false, error: \"Password is required\" };",
+            diff=(
+                "--- a/src/auth/validateLogin.ts\n"
+                "+++ b/src/auth/validateLogin.ts\n"
+                "@@ -1,6 +1,10 @@\n"
+                " export function validateLogin(email: string, password: string) {\n"
+                "   if (!email.includes(\"@\")) {\n"
+                "-    throw new Error(\"Invalid email\");\n"
+                "+    return { ok: false, error: \"Enter a valid email address\" };\n"
+                "   }\n"
+                "-  return { email, password };\n"
+                "+  if (!password.trim()) {\n"
+                "+    return { ok: false, error: \"Password is required\" };\n"
+                "+  }\n"
+                "+  return { ok: true, email, password };\n"
+                " }\n"
+            ),
         )]
         pipeline.agent_messages.append(_message(
             role,
-            "**Code change ready**\n\nUpdated `src/auth/validateLogin.ts` so empty passwords "
-            "return `Password is required` instead of throwing.",
+            "**Code change ready**\n\nUpdated `src/auth/validateLogin.ts` so invalid emails and empty "
+            "passwords return a validation object. Successful logins now include `ok: true`.",
+            metadata={"model": "demo-fixture", "demo": True},
         ))
     elif role == AgentRole.QA_TESTER:
-        pipeline.test_results = [TestResult(
-            test_name="demo_fixture_checks",
-            passed=True,
-            executed=True,
-            output="Demo fixture checks passed. This is sample data, not a live repository test run.",
-            duration_ms=12,
-        )]
+        pipeline.test_results = [
+            TestResult(test_name="rejects_empty_password", passed=True, executed=True, output="Password is required", duration_ms=8),
+            TestResult(test_name="rejects_invalid_email", passed=True, executed=True, output="Enter a valid email address", duration_ms=6),
+            TestResult(test_name="accepts_valid_login", passed=True, executed=True, output="ok: true", duration_ms=5),
+        ]
         pipeline.agent_messages.append(_message(
             role,
-            "**Demo checks complete**\n\nFixture tests passed for empty-password and valid-login cases. "
-            "These results are labelled demo data.",
+            "**Demo checks complete**\n\n3/3 sample checks passed: empty password, invalid email, and a valid login. "
+            "These results are labelled demo data and were not run against a live repository.",
+            metadata={"model": "demo-fixture", "demo": True},
         ))
     elif role == AgentRole.SECURITY:
         pipeline.security_findings = [SecurityFinding(
@@ -176,8 +196,9 @@ def _apply_stage(pipeline: PipelineRun, role: AgentRole) -> None:
         )]
         pipeline.agent_messages.append(_message(
             role,
-            "**Security scan complete**\n\nNo critical or high findings in the sample change.",
-            metadata={"safe": True, "demo": True},
+            "**Security scan complete**\n\nNo critical or high findings. Returning a generic validation "
+            "message avoids leaking a stack trace to the login form.",
+            metadata={"safe": True, "demo": True, "model": "demo-fixture"},
         ))
     elif role == AgentRole.REVIEWER:
         pipeline.review_score = ReviewScore(
@@ -191,8 +212,9 @@ def _apply_stage(pipeline: PipelineRun, role: AgentRole) -> None:
         )
         pipeline.agent_messages.append(_message(
             role,
-            "**Review approved**\n\nOverall score 8.9/10. Safe to present for human approval.",
-            metadata={"approved": True, "verdict": "approved", "critical_issues": [], "demo": True},
+            "**Review approved**\n\nOverall score 8.9/10. The change is small, matches the bug, and keeps "
+            "the public helper signature stable. Suggestion: add a whitespace-only password test.",
+            metadata={"approved": True, "verdict": "approved", "critical_issues": [], "demo": True, "model": "demo-fixture"},
         ))
     elif role == AgentRole.DOCUMENTATION:
         pipeline.pr_title = "Fix login crash when password is empty"
@@ -203,5 +225,7 @@ def _apply_stage(pipeline: PipelineRun, role: AgentRole) -> None:
         )
         pipeline.agent_messages.append(_message(
             role,
-            "**PR notes drafted**\n\nReady for human approval. Demo mode will not open a real GitHub pull request.",
+            "**PR notes drafted**\n\nReady for human approval. After approval this demo shows a sample draft PR link "
+            "and still does not write to GitHub.",
+            metadata={"model": "demo-fixture", "demo": True},
         ))

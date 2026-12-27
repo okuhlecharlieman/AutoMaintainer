@@ -1,6 +1,7 @@
 from openai import AsyncOpenAI, APIConnectionError
 from typing import List, Dict, Any, Optional
 from core.config import get_settings, ModelConfig
+from services.openrouter_catalog import catalog as openrouter_catalog
 import asyncio
 import json
 import re
@@ -46,6 +47,16 @@ class LLMClient:
             max_retries=0,  # This layer owns retries and fallback budgets.
         )
         self.model = config.model
+        self.last_used_model = config.model
+
+    def _is_openrouter(self) -> bool:
+        return "openrouter.ai" in (self.config.base_url or "")
+
+    def is_retired(self) -> bool:
+        if not self._is_openrouter():
+            return False
+        listed = openrouter_catalog.is_listed(self.model)
+        return listed is False
 
     async def chat(
         self,
@@ -73,6 +84,7 @@ class LLMClient:
                     self.client.chat.completions.create(**kwargs),
                     timeout=timeout,
                 )
+                self.last_used_model = self.model
                 return response.choices[0].message.content or ""
             except asyncio.TimeoutError:
                 logger.error("LLM call to %s timed out after %ds", self.model, timeout)
@@ -247,6 +259,15 @@ class FallbackLLMClient(LLMClient):
         self.model = primary.model
         self._primary = primary
         self._fallbacks = fallbacks
+        self.last_used_model = primary.model
+
+    def _eligible(self, client: LLMClient) -> bool:
+        if client.is_retired():
+            logger.info("Skipping retired OpenRouter model %s", client.model)
+            return False
+        if self._primary.model.endswith(":free") and not client.model.endswith(":free"):
+            return False
+        return True
 
     async def chat(
         self,
@@ -256,38 +277,42 @@ class FallbackLLMClient(LLMClient):
         response_format: Optional[Dict] = None,
         call_timeout: Optional[int] = None,
     ) -> str:
-        try:
-            return await self._primary.chat(messages, temperature, max_tokens, response_format, call_timeout)
-        except (RateLimitExhausted, TimeoutError, ModelUnavailable) as e:
-            is_timeout = isinstance(e, TimeoutError)
-            reason = "timed out" if is_timeout else ("is unavailable at its provider" if isinstance(e, ModelUnavailable) else "exhausted rate limits")
-            logger.warning("Model %s %s, trying fallbacks...", self._primary.model, reason)
-            # Use shorter timeout for fallback models — they should be smaller/faster
-            fallback_timeout = LLM_CALL_TIMEOUT_FALLBACK
-            candidates = [
-                fb for fb in self._fallbacks
-                if not self._primary.model.endswith(":free") or fb.model.endswith(":free")
-            ]
-            for fb in candidates:
-                try:
-                    logger.info("Falling back to %s (timeout=%ds)", fb.model, fallback_timeout)
-                    return await fb.chat(messages, temperature, max_tokens, response_format, fallback_timeout)
-                except RateLimitExhausted:
-                    logger.warning("Fallback %s also rate-limited, trying next...", fb.model)
-                    continue
-                except TimeoutError:
-                    logger.warning("Fallback %s also timed out, trying next...", fb.model)
-                    continue
-                except ModelUnavailable:
-                    logger.warning("Fallback %s is unavailable, trying next...", fb.model)
-                    continue
-            # All fallbacks exhausted
-            raise RuntimeError(
-                f"All models failed ({reason}). Primary: {self._primary.model}. "
-                f"Tried {len(candidates)} eligible configured fallback(s). "
-                "Choose another available model in Settings, save, and retry. "
-                "Free primary models only fall back to configured :free models."
-            ) from e
+        fallback_timeout = LLM_CALL_TIMEOUT_FALLBACK
+        chain: List[LLMClient] = []
+        if self._eligible(self._primary):
+            chain.append(self._primary)
+        else:
+            logger.warning("Primary model %s is not in the live OpenRouter catalog, trying fallbacks...", self._primary.model)
+        for fb in self._fallbacks:
+            if fb.model not in {c.model for c in chain} and self._eligible(fb):
+                chain.append(fb)
+
+        last_error: Optional[Exception] = None
+        reason = "were unavailable"
+        for index, client in enumerate(chain):
+            timeout = call_timeout if index == 0 and client is self._primary else fallback_timeout
+            try:
+                logger.info("Calling model %s (timeout=%ss)", client.model, timeout or LLM_CALL_TIMEOUT)
+                result = await client.chat(messages, temperature, max_tokens, response_format, timeout)
+                self.last_used_model = client.model
+                self.model = client.model
+                return result
+            except (RateLimitExhausted, TimeoutError, ModelUnavailable) as e:
+                last_error = e
+                if isinstance(e, TimeoutError):
+                    reason = "timed out"
+                elif isinstance(e, ModelUnavailable):
+                    reason = "is unavailable at its provider"
+                else:
+                    reason = "exhausted rate limits"
+                logger.warning("Model %s %s, trying next...", client.model, reason)
+                continue
+        raise RuntimeError(
+            f"All models failed ({reason}). Primary: {self._primary.model}. "
+            f"Tried {len(chain)} eligible model(s). "
+            "The backend will keep trying currently listed OpenRouter free models. "
+            "Free primary models only fall back to :free models."
+        ) from last_error
 
 
 class LLMRegistry:
@@ -311,19 +336,63 @@ class LLMRegistry:
         if not self._clients:
             logger.warning("No LLM models configured. Check DASHSCOPE_API_KEY or LLM_MODELS.")
 
+    def _openrouter_config(self) -> Optional[ModelConfig]:
+        for alias in self._fallback_order:
+            client = self._clients.get(alias)
+            if client and "openrouter.ai" in (client.config.base_url or ""):
+                return client.config
+        return None
+
+    def refresh_live_models(self) -> None:
+        """Register currently listed OpenRouter free models using the configured OpenRouter key."""
+        config = self._openrouter_config()
+        if not config:
+            return
+        openrouter_catalog.refresh()
+        existing = {client.model for client in self._clients.values()}
+        paid_configured = any(not client.model.endswith(":free") for client in self._clients.values())
+        for model_id in openrouter_catalog.ranked_free_ids():
+            if model_id in existing:
+                continue
+            if not model_id.endswith(":free") and not paid_configured:
+                continue
+            alias = model_id
+            self._clients[alias] = LLMClient(ModelConfig(
+                api_key=config.api_key,
+                base_url=config.base_url,
+                model=model_id,
+                max_tokens=config.max_tokens,
+                temperature=config.temperature,
+            ))
+            self._fallback_order.append(alias)
+            existing.add(model_id)
+            logger.info("Registered live OpenRouter model '%s'", model_id)
+
+    def _is_available(self, alias: str) -> bool:
+        client = self._clients.get(alias)
+        return bool(client) and not client.is_retired()
+
     def _get_fallbacks(self, exclude_alias: str) -> List[LLMClient]:
-        """Get all clients except the given alias, in registration order."""
-        return [
-            self._clients[alias]
-            for alias in self._fallback_order
-            if alias != exclude_alias and alias in self._clients
-            and (not self._clients[exclude_alias].model.endswith(":free")
-                 or self._clients[alias].model.endswith(":free"))
-        ]
+        """Get live fallback clients, preferring configured models then ranked free models."""
+        self.refresh_live_models()
+        exclude_client = self._clients.get(exclude_alias)
+        free_only = bool(exclude_client and exclude_client.model.endswith(":free"))
+        fallbacks = []
+        for alias in self._fallback_order:
+            if alias == exclude_alias or alias not in self._clients:
+                continue
+            client = self._clients[alias]
+            if client.is_retired():
+                continue
+            if free_only and not client.model.endswith(":free"):
+                continue
+            fallbacks.append(client)
+        return fallbacks
 
     def get_client(self, alias: Optional[str] = None) -> LLMClient:
         """Get a client by alias with automatic fallback on rate limits."""
         settings = get_settings()
+        self.refresh_live_models()
 
         # Resolve the primary alias
         primary_alias = None
@@ -337,6 +406,14 @@ class LLMRegistry:
             primary_alias = self._fallback_order[0]
             logger.warning(f"Model '{alias or settings.default_model}' not found, falling back to '{primary_alias}'")
 
+        if primary_alias and not self._is_available(primary_alias):
+            logger.warning("Configured model '%s' is retired; selecting a live fallback", primary_alias)
+            primary_alias = None
+        if not primary_alias:
+            for alias in self._fallback_order:
+                if self._is_available(alias):
+                    primary_alias = alias
+                    break
         if not primary_alias:
             raise RuntimeError("No LLM models configured")
 
@@ -347,6 +424,7 @@ class LLMRegistry:
     def get_client_for_agent(self, agent_role: str, preferred_model: Optional[str] = None) -> LLMClient:
         """Resolve the best client for a given agent, with fallback on rate limits."""
         settings = get_settings()
+        self.refresh_live_models()
 
         # A saved choice must override a subclass's preferred default.
         primary_alias = self._runtime_agent_models.get(agent_role)
@@ -355,6 +433,9 @@ class LLMRegistry:
         if primary_alias not in self._clients:
             primary_alias = None
 
+        if primary_alias and not self._is_available(primary_alias):
+            logger.warning("Agent %s model '%s' is retired; selecting a live fallback", agent_role, primary_alias)
+            primary_alias = None
         if not primary_alias:
             return self.get_client()
 
@@ -367,12 +448,13 @@ class LLMRegistry:
         settings = get_settings()
         roles = ["developer", "reviewer", "architect", "issue_analyst", "qa_tester", "security", "documentation"]
         result = {}
+        self.refresh_live_models()
         for role in roles:
             runtime_alias = self._runtime_agent_models.get(role)
-            if runtime_alias and runtime_alias in self._clients:
-                result[role] = runtime_alias
-            else:
-                result[role] = settings.get_agent_model(role)
+            alias = runtime_alias if runtime_alias and runtime_alias in self._clients else settings.get_agent_model(role)
+            if not self._is_available(alias):
+                alias = next((candidate for candidate in self._fallback_order if self._is_available(candidate)), alias)
+            result[role] = alias
         return result
 
     def resolve_model_for_role(self, agent_role: str) -> str:
@@ -386,18 +468,22 @@ class LLMRegistry:
 
     def set_agent_models(self, overrides: Dict[str, str]) -> Dict[str, str]:
         """Update runtime agent-model assignments. Returns the effective assignments."""
-        valid_aliases = set(self._clients.keys())
+        self.refresh_live_models()
+        valid_aliases = {alias for alias in self._clients if self._is_available(alias)}
         for role, alias in overrides.items():
             if alias not in valid_aliases:
-                raise ValueError(f"Unknown model alias '{alias}'. Available: {sorted(valid_aliases)}")
+                raise ValueError(f"Unknown or retired model alias '{alias}'. Available: {sorted(valid_aliases)}")
             self._runtime_agent_models[role] = alias
         return self.get_agent_models()
 
     def list_models(self) -> List[Dict[str, str]]:
-        """List all registered models with their details."""
+        """List configured and live models that are currently available."""
+        self.refresh_live_models()
         result = []
         settings = get_settings()
         for alias, client in self._clients.items():
+            if client.is_retired():
+                continue
             result.append({
                 "alias": alias,
                 "model": client.model,

@@ -388,6 +388,7 @@ export default function SettingsPage() {
                       <h3 className="text-white font-semibold">Registered Models</h3>
                       <span className="text-xs text-am-muted">
                         Default: <span className="text-purple-400">{status.llm.default_model}</span>
+                        . Retired OpenRouter IDs are hidden; live free models are added automatically.
                       </span>
                     </div>
                   </div>

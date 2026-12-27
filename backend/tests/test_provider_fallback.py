@@ -43,7 +43,7 @@ async def test_free_primary_never_falls_back_to_paid_model():
     primary, paid = client(), client("other/paid")
     primary.chat = AsyncMock(side_effect=ModelUnavailable(primary.model, 404))
     paid.chat = AsyncMock(return_value="unexpected")
-    with pytest.raises(RuntimeError, match="0 eligible"):
+    with pytest.raises(RuntimeError, match="Free primary models only fall back to :free models"):
         await FallbackLLMClient(primary, [paid]).chat([])
     paid.chat.assert_not_called()
 

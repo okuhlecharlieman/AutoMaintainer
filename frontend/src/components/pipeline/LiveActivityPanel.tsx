@@ -184,7 +184,7 @@ export default function LiveActivityPanel({ pipelineId, status }: Props) {
                 <span className="w-1.5 h-1.5 rounded-full bg-am-accent/50 shrink-0" />
                 <span className="truncate">
                   {ev.event_type === 'agent_start' && `${AGENT_CONFIG[ev.agent_role as keyof typeof AGENT_CONFIG]?.name || ev.agent_role} started`}
-                  {ev.event_type === 'agent_complete' && `${AGENT_CONFIG[ev.agent_role as keyof typeof AGENT_CONFIG]?.name || ev.agent_role} complete${ev.data?.duration_ms ? ` (${Math.round((ev.data.duration_ms as number) / 1000)}s)` : ''}`}
+                  {ev.event_type === 'agent_complete' && `${AGENT_CONFIG[ev.agent_role as keyof typeof AGENT_CONFIG]?.name || ev.agent_role} complete${ev.data?.model ? ` · ${ev.data.model}` : ''}${ev.data?.duration_ms ? ` (${Math.round((ev.data.duration_ms as number) / 1000)}s)` : ''}`}
                   {ev.event_type === 'phase_start' && `Gathering context...`}
                   {ev.event_type === 'pipeline_started' && `Pipeline started`}
                   {ev.event_type === 'pipeline_failed' && `Pipeline failed`}

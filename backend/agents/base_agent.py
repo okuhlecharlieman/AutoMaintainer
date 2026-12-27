@@ -17,13 +17,22 @@ class BaseAgent(ABC):
 
     def __init__(self):
         self._llm: Optional[LLMClient] = None
+        self._last_client: Optional[LLMClient] = None
 
     @property
     def llm(self) -> LLMClient:
         """Lazy-resolved LLM client, routed through the registry for this agent's role."""
         # Resolve each call so saved Settings changes take effect on retries.
         role_name = self.role.value if hasattr(self.role, "value") else str(self.role)
-        return llm_registry.get_client_for_agent(role_name, self.preferred_model)
+        client = llm_registry.get_client_for_agent(role_name, self.preferred_model)
+        self._last_client = client
+        return client
+
+    def used_model_label(self) -> str:
+        client = self._last_client
+        if not client:
+            return "unknown"
+        return getattr(client, "last_used_model", None) or client.model
 
     @abstractmethod
     async def execute(self, pipeline: PipelineRun, context: Dict[str, Any]) -> Dict[str, Any]:

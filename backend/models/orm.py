@@ -13,6 +13,7 @@ class PipelineORM(Base):
 
     owner: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
     demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    draft_pr: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     base_branch: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
     base_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
@@ -50,6 +51,7 @@ def orm_to_pipeline(orm: PipelineORM) -> PipelineRun:
         "id": orm.id,
         "owner": orm.owner,
         "demo": bool(getattr(orm, "demo", False)),
+        "draft_pr": bool(getattr(orm, "draft_pr", False)),
         "base_branch": orm.base_branch,
         "base_sha": orm.base_sha,
         "repo_url": orm.repo_url,

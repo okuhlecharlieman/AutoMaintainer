@@ -25,6 +25,7 @@ export default function AgentMessageCard({ message }: Props) {
   const config = AGENT_CONFIG[message.agent_role];
   const Icon = getIcon(config?.icon || 'Clock');
   const durationMs = message.metadata?.duration_ms as number | undefined;
+  const modelUsed = message.metadata?.model as string | undefined;
 
   return (
     <div className="bg-am-card rounded-xl border border-am-border p-5 animate-slide-in" style={{ borderLeftColor: config?.color, borderLeftWidth: '3px' }}>
@@ -42,6 +43,11 @@ export default function AgentMessageCard({ message }: Props) {
             <span className="text-am-muted text-xs">
               {formatDistanceToNow(new Date(message.timestamp), { addSuffix: true })}
             </span>
+            {modelUsed && (
+              <span className="text-am-muted text-xs font-mono truncate max-w-[220px]" title={modelUsed}>
+                {modelUsed}
+              </span>
+            )}
             {durationMs != null && (
               <span className="text-am-muted text-xs flex items-center gap-1 ml-auto">
                 <Clock size={12} />

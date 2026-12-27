@@ -199,10 +199,27 @@ async def start_pipeline(request: StartPipelineRequest, auth_info: dict = Depend
 
 @router.post("/pipelines/demo", status_code=201)
 async def start_demo_pipeline(request: DemoPipelineRequest, auth_info: dict = Depends(require_api_key)):
-    """Start a labelled demo pipeline that never calls GitHub or an LLM."""
+    """Start a labelled demo pipeline. Uses canned data unless DEMO_SANDBOX_ENABLED is set."""
     check_pipeline_start_limit(auth_info["user"])
     from services.demo import DEMO_ISSUE_BODY, DEMO_ISSUE_NUMBER, DEMO_ISSUE_TITLE, DEMO_REPO_URL
+    settings = get_settings()
     try:
+        if settings.demo_sandbox_enabled and settings.demo_sandbox_repo:
+            github_token = settings.github_token or await _resolve_github_token(auth_info)
+            await _require_repo_access(settings.demo_sandbox_repo, github_token)
+            pipeline = await orchestration_engine.start_pipeline(
+                repo_url=settings.demo_sandbox_repo,
+                issue_url=f"{settings.demo_sandbox_repo.rstrip('/')}/issues/{request.issue_number or DEMO_ISSUE_NUMBER}",
+                issue_number=request.issue_number or DEMO_ISSUE_NUMBER,
+                issue_title=request.issue_title or DEMO_ISSUE_TITLE,
+                issue_body=request.issue_body or DEMO_ISSUE_BODY,
+                custom_instructions="Open a draft pull request only. Never push to main.",
+                github_token=github_token,
+                owner=auth_info["user"],
+                demo=False,
+                draft_pr=True,
+            )
+            return {"pipeline_id": pipeline.id, "status": pipeline.status.value, "demo": False, "draft_pr": True}
         pipeline = await orchestration_engine.start_pipeline(
             repo_url=DEMO_REPO_URL,
             issue_url=f"{DEMO_REPO_URL}/issues/{DEMO_ISSUE_NUMBER}",
@@ -212,6 +229,7 @@ async def start_demo_pipeline(request: DemoPipelineRequest, auth_info: dict = De
             custom_instructions="",
             owner=auth_info["user"],
             demo=True,
+            draft_pr=True,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

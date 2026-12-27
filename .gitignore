@@ -2,6 +2,8 @@
 node_modules/
 backend/venv/
 backend/.venv/
+backend/test_automaintainer.db
+backend/test_demo_automaintainer.db
 
 # Environment variables
 .env

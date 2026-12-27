@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/common/Toast';
 import { Rocket, Settings, Loader2, X, ExternalLink, Link as LinkIcon, CheckCircle, Github, MessageSquare } from 'lucide-react';
@@ -21,6 +22,7 @@ export default function QuickStartPanel({ onPipelineStarted }: Props) {
   const [loading, setLoading] = useState(false);
   const [showCustom, setShowCustom] = useState(false);
   const { toast } = useToast();
+  const router = useRouter();
   const [issueUrlInput, setIssueUrlInput] = useState('');
   const [parsedUrl, setParsedUrl] = useState<{ repo_url: string; issue_number: number } | null>(null);
   const [repos, setRepos] = useState<{ name: string; full_name: string; url: string; description: string; private: boolean }[]>([]);
@@ -61,9 +63,10 @@ export default function QuickStartPanel({ onPipelineStarted }: Props) {
   const handleDemo = async () => {
     setLoading(true);
     try {
-      await api.startDemoPipeline();
-      toast('Demo pipeline started successfully!', 'success');
+      const result = await api.startDemoPipeline();
+      toast('Demo pipeline started. This run does not write to GitHub.', 'success');
       onPipelineStarted();
+      router.push(`/pipelines/${result.pipeline_id}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
       toast(`Failed to start demo: ${msg}`, 'error');

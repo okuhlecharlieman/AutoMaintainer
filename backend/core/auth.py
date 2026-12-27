@@ -17,7 +17,9 @@ api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 # ── Simple in-memory rate limiter (sliding window) ─────────────────────────
 _RATE_LIMIT_WINDOW = 60  # seconds
 _RATE_LIMIT_MAX = 120    # requests per window
+_PIPELINE_RATE_WINDOW = 600  # 10 minutes
 _request_log: dict[str, list[float]] = defaultdict(list)
+_pipeline_start_log: dict[str, list[float]] = defaultdict(list)
 
 
 def _check_rate_limit(client_ip: str) -> None:
@@ -30,6 +32,21 @@ def _check_rate_limit(client_ip: str) -> None:
             detail="Rate limit exceeded. Please try again later.",
         )
     _request_log[client_ip].append(now)
+
+
+def check_pipeline_start_limit(user: str) -> None:
+    """Limit expensive pipeline starts independently of the general request budget."""
+    settings = get_settings()
+    now = time.monotonic()
+    cutoff = now - _PIPELINE_RATE_WINDOW
+    key = user or "unknown"
+    _pipeline_start_log[key] = [t for t in _pipeline_start_log[key] if t > cutoff]
+    if len(_pipeline_start_log[key]) >= settings.pipeline_start_limit:
+        raise HTTPException(
+            status_code=429,
+            detail="Pipeline start limit reached. Wait a few minutes before starting another run.",
+        )
+    _pipeline_start_log[key].append(now)
 
 
 def _get_client_ip(request: Request) -> str:

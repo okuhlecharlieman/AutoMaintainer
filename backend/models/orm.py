@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import DateTime, Float, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Float, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from core.database import Base
@@ -10,6 +10,11 @@ from . import MemoryEntry, PipelineRun
 
 class PipelineORM(Base):
     __tablename__ = "pipelines"
+
+    owner: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    base_branch: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    base_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     repo_url: Mapped[str] = mapped_column(String(1024), nullable=False)
@@ -43,6 +48,10 @@ def pipeline_to_orm(pipeline: PipelineRun) -> PipelineORM:
 def orm_to_pipeline(orm: PipelineORM) -> PipelineRun:
     data = {
         "id": orm.id,
+        "owner": orm.owner,
+        "demo": bool(getattr(orm, "demo", False)),
+        "base_branch": orm.base_branch,
+        "base_sha": orm.base_sha,
         "repo_url": orm.repo_url,
         "issue_url": orm.issue_url,
         "issue_number": orm.issue_number,
@@ -59,7 +68,7 @@ def orm_to_pipeline(orm: PipelineORM) -> PipelineRun:
         "pr_url": orm.pr_url,
         "pr_title": orm.pr_title,
         "pr_body": orm.pr_body,
-        "github_token": orm.github_token,
+        "github_token": None,
         "created_at": orm.created_at,
         "updated_at": orm.updated_at,
         "error_message": orm.error_message,

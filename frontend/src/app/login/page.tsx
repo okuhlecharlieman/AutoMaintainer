@@ -6,7 +6,7 @@ import { useAuth } from '@/lib/auth';
 import { Lock, User, ArrowRight, AlertCircle, Github } from 'lucide-react';
 
 export default function LoginPage() {
-  const { login, githubLogin } = useAuth();
+  const { login, githubLogin, demoLogin } = useAuth();
   const router = useRouter();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -23,6 +23,19 @@ export default function LoginPage() {
       window.history.replaceState({}, '', '/login');
     }
   }, []);
+
+  async function handleDemo() {
+    setError(null);
+    setLoading(true);
+    try {
+      await demoLogin();
+      router.push('/');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Demo login failed');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -146,6 +159,17 @@ export default function LoginPage() {
             <Github size={18} />
             Sign in with GitHub
           </button>
+
+          <button
+            onClick={handleDemo}
+            disabled={loading}
+            className="w-full mt-3 py-2.5 rounded-lg border border-am-accent/40 text-am-accent-light hover:bg-am-accent/10 font-medium transition-all disabled:opacity-50"
+          >
+            Try the recruiter demo
+          </button>
+          <p className="text-xs text-am-muted mt-3 text-center">
+            Demo mode uses a sample issue and never writes to GitHub.
+          </p>
         </div>
 
         <p className="text-center text-xs text-am-muted mt-6">

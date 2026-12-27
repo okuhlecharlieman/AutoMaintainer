@@ -30,23 +30,27 @@ export default function CodeDiffView({ changes }: Props) {
       let className = 'text-gray-300';
       let prefix = '';
       
+      let text = line;
       if (line.startsWith('+++') || line.startsWith('---')) {
         className = 'text-am-muted font-semibold';
         prefix = line.substring(0, 4);
+        text = line.substring(4);
       } else if (line.startsWith('+')) {
         className = 'text-green-400 bg-green-900/20';
         prefix = '+';
+        text = line.slice(1);
       } else if (line.startsWith('-')) {
         className = 'text-red-400 bg-red-900/20';
         prefix = '-';
+        text = line.slice(1);
       } else if (line.startsWith('@@')) {
         className = 'text-am-accent font-semibold';
-        prefix = line.split('@@')[1];
+        prefix = '';
       } else {
         prefix = ' ';
       }
-      
-      return { line, className, prefix, key: i };
+
+      return { line: text, className, prefix, key: i };
     });
   };
 

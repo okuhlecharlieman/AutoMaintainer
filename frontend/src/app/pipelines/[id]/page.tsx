@@ -123,9 +123,12 @@ export default function PipelineDetailPage() {
                 <h1 className="text-2xl font-bold text-white">
                   #{pipeline.issue_number} {pipeline.issue_title}
                 </h1>
-                <StatusBadge status={pipeline.status} size="md" />
+                <StatusBadge status={pipeline.status} size="md" demo={pipeline.demo} />
               </div>
               <p className="text-am-muted text-sm">{pipeline.repo_url}</p>
+              {pipeline.demo && (
+                <p className="text-amber-300 text-sm mt-1">Demo run: sample data only, no GitHub writes.</p>
+              )}
               {pipeline.pr_url && (
                 <a href={pipeline.pr_url} target="_blank" rel="noopener noreferrer" className="text-am-accent text-sm hover:text-am-accent-light mt-1 inline-flex items-center gap-1.5 transition-colors">
                   <ExternalLink size={14} />
@@ -140,7 +143,7 @@ export default function PipelineDetailPage() {
               )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {!['failed', 'rejected', 'merged', 'awaiting_approval'].includes(pipeline.status) && (
+              {!['failed', 'rejected', 'merged', 'pr_created', 'awaiting_approval'].includes(pipeline.status) && (
                 <button
                   onClick={async () => {
                     setActionLoading(true);
@@ -170,7 +173,7 @@ export default function PipelineDetailPage() {
                   <RotateCcw size={14} /> Retry
                 </button>
               )}
-              {['merged', 'rejected', 'failed'].includes(pipeline.status) && (
+              {['merged', 'pr_created', 'rejected', 'failed'].includes(pipeline.status) && (
                 <>
                   {showDeleteConfirm ? (
                     <div className="flex items-center gap-2">
@@ -304,10 +307,10 @@ export default function PipelineDetailPage() {
           <div className="min-h-[400px]">
             {activeTab === 'timeline' && (
               <div className="space-y-4">
-                {!['failed', 'rejected', 'merged', 'awaiting_approval'].includes(pipeline.status) && (
+                {!['failed', 'rejected', 'merged', 'pr_created', 'awaiting_approval'].includes(pipeline.status) && (
                   <LiveActivityPanel pipelineId={pipeline.id} status={pipeline.status} />
                 )}
-                {pipeline.agent_messages.length === 0 && ['failed', 'rejected', 'merged', 'awaiting_approval'].includes(pipeline.status) ? (
+                {pipeline.agent_messages.length === 0 && ['failed', 'rejected', 'merged', 'pr_created', 'awaiting_approval'].includes(pipeline.status) ? (
                   <div className="glass rounded-xl p-8 text-center">
                     <p className="text-am-muted text-sm">No agent messages recorded</p>
                   </div>
